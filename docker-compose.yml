@@ -1,0 +1,83 @@
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: temporal-mysql
+    environment:
+      - MYSQL_ROOT_PASSWORD=root
+    command: --default-authentication-plugin=mysql_native_password
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-proot"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - hotel-network
+
+  temporal:
+    image: temporalio/auto-setup:1.24.2
+    container_name: temporal-server
+    ports:
+      - "7233:7233"
+    environment:
+      - DB=mysql8
+      - DB_PORT=3306
+      - MYSQL_USER=root
+      - MYSQL_PWD=root
+      - MYSQL_SEEDS=mysql
+    depends_on:
+      mysql:
+        condition: service_healthy
+    networks:
+      - hotel-network
+
+  temporal-ui:
+    image: temporalio/ui:2.30.0
+    container_name: temporal-ui
+    ports:
+      - "8080:8080"
+    environment:
+      - TEMPORAL_ADDRESS=temporal:7233
+      - TEMPORAL_CORS_ORIGINS=http://localhost:8080
+    depends_on:
+      - temporal
+    networks:
+      - hotel-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: redis-cache
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - hotel-network
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: hotel-orchestrator-app
+    ports:
+      - "3000:3000"
+    environment:
+      - PORT=3000
+      - NODE_ENV=production
+      - TEMPORAL_ADDRESS=temporal:7233
+      - TEMPORAL_TASK_QUEUE=hotel-offer-tasks
+      - REDIS_URL=redis://redis:6379
+      - SUPPLIER_A_URL=http://localhost:3000/supplierA/hotels
+      - SUPPLIER_B_URL=http://localhost:3000/supplierB/hotels
+      - CACHE_TTL_SECONDS=300
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - hotel-network
+
+networks:
+  hotel-network:
+    driver: bridge
